@@ -62,6 +62,7 @@ import {
   getSettingWithDefault,
   tryInitDefaultData,
   runDataMigration,
+  migrateGlobalAutoScanOff,
 } from "./libs/storage";
 import { trySyncSettingAndRules } from "./libs/sync";
 import { fetchHandle, fetchStreamNative } from "./libs/fetch";
@@ -713,6 +714,8 @@ browser.runtime.onInstalled.addListener(async () => {
   const uiLang = await getUiLanguage();
   await tryInitDefaultData(uiLang);
   if ((await runDataMigration()) === false) return;
+  // 关闭全局规则自动扫描，让用户在规则编辑器里配置的 selector 生效（一次性）。
+  await migrateGlobalAutoScanOff();
 
   // 在 Thunderbird 场景下注册特定的邮件脚本
   if (process.env.REACT_APP_CLIENT === CLIENT_THUNDERBIRD) {
@@ -734,6 +737,8 @@ browser.runtime.onInstalled.addListener(async () => {
 browser.runtime.onStartup.addListener(async () => {
   void ensureYoutubeBridgeRegistered();
   if ((await runDataMigration()) === false) return;
+  // 关闭全局规则自动扫描，让用户在规则编辑器里配置的 selector 生效（一次性）。
+  await migrateGlobalAutoScanOff();
   const {
     clearCache,
     contextMenuType,

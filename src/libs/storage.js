@@ -5,6 +5,7 @@ import {
   STOKEY_SETTING_OLD,
   STOKEY_RULES,
   STOKEY_RULES_IGNORE_MIGRATED,
+  STOKEY_RULES_AUTOSCAN_MIGRATED,
   STOKEY_RULES_OLD,
   STOKEY_WORDS,
   STOKEY_FAB,
@@ -581,6 +582,32 @@ export const migrateStoredSettingToV2 = async (
 };
 
 /** Return false if migration cannot persist settings; reads still reject. */
+/**
+ * 一次性迁移：全局规则默认 autoScan=true 时 selector 字段不参与匹配，
+ * 导致用户在规则编辑器里“选取元素”配置的 selector 失效。
+ * 把全局规则的 autoScan 关闭，让 selector 生效；独立 marker 保证只执行一次。
+ * 独立于 runDataMigration，避免影响既有迁移测试与同步语义。
+ */
+export const migrateGlobalAutoScanOff = async () => {
+  try {
+    await withTransaction(async (transaction) => {
+      if (await transaction.getObj(STOKEY_RULES_AUTOSCAN_MIGRATED)) return;
+      const rules = (await transaction.getObj(STOKEY_RULES)) || DEFAULT_RULES;
+      const nextRules = rules.map((rule) =>
+        rule.pattern === "*" && rule.autoScan !== "false"
+          ? { ...rule, autoScan: "false" }
+          : rule
+      );
+      await transaction.setObj(STOKEY_RULES, nextRules);
+      await transaction.setObj(STOKEY_RULES_AUTOSCAN_MIGRATED, true);
+    });
+    return true;
+  } catch (err) {
+    logger.child("storage").warn("AutoScan migration failed:", err);
+    return false;
+  }
+};
+
 export const runDataMigration = async () => {
   try {
     await withTransaction(async (transaction) => {

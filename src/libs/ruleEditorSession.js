@@ -620,9 +620,13 @@ export class RuleEditorSession {
       const list = this.list().filter(
         (selector) => selector !== this.state.editing
       );
-      const updated = this.updateDraft({
+      const patch = {
         [this.state.field]: [...new Set([...list, ...selectors])].join(", "),
-      });
+      };
+      // “需翻译节点选择器”只有在关闭自动扫描时才参与匹配；
+      // 用户添加目标选择器时自动关闭自动扫描，否则选择器不会生效。
+      if (this.state.field === "selector") patch.autoScan = "false";
+      const updated = this.updateDraft(patch);
       if (updated) this.closeInspector();
     } catch (error) {
       this.emit({ error: error.message });

@@ -112,9 +112,14 @@ test("adds selectors to the draft and persists only on explicit save", async () 
   expect(session.context.effective.selector).toBe(".story, main > p");
   expect(session.state.dirty).toBe(true);
   await session.save();
+  // 添加“需翻译节点选择器”时会自动关闭自动扫描，否则该选择器不会参与匹配。
   expect(saveSiteRule).toHaveBeenCalledWith(
     expect.objectContaining({
-      patch: { selector: ".story, main > p", pattern: "localhost" },
+      patch: {
+        selector: ".story, main > p",
+        pattern: "localhost",
+        autoScan: "false",
+      },
     })
   );
   expect(session.state.dirty).toBe(false);

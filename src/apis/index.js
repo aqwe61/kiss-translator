@@ -67,7 +67,6 @@ import { isBuiltinAIAvailable } from "../libs/browser";
 import { chromeDetect, chromeTranslate } from "../libs/builtinAI";
 import { fnPolyfill } from "../libs/fetch";
 import { normalizeHttpTimeout } from "../libs/request";
-import { getFetchPool } from "../libs/pool";
 import { supportsServiceFeature } from "../providers/features";
 import { getCapabilityDescriptor } from "../providers/capabilities";
 import { supportsApiCapability } from "../config/serviceSelection";
@@ -542,8 +541,19 @@ const resolveBuiltinAISourceLang = async (text) => {
 
 /**
  * 浏览器内置 Gemini Nano AI 翻译 API。
- * 整合了超时管理与内置并发频率池（FetchPool），保证前台调用不易发生死锁。
+ * 浏览器自带的翻译引擎本身是单实例串行执行，并发调用只会把多个推理任务压在一起，
+ * 导致 CPU 峰值升高、整体反而变慢。这里用独立串行队列替代全局请求池。
  */
+let builtinAITranslateChain = Promise.resolve();
+const runBuiltinAITranslateSerially = (task) => {
+  const run = builtinAITranslateChain.then(task, task);
+  builtinAITranslateChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+};
+
 const apiBuiltinAITranslate = async ({
   text,
   from,
@@ -555,20 +565,20 @@ const apiBuiltinAITranslate = async ({
     return ["", true];
   }
 
-  const { fetchInterval, fetchLimit, httpTimeout } = apiSetting;
-  // 1. 获取限制并发的频率控制池，保障不频繁打爆本地 AI 进程
-  const fetchPool = getFetchPool(fetchInterval, fetchLimit);
+  const { httpTimeout } = apiSetting;
 
-  // 2. 执行带有超时机制 (withTimeout) 的本地 AI 翻译
+  // 执行带有超时机制的本地 AI 翻译
   const result = await withTimeout(
-    fetchPool.push(fnPolyfill, {
-      fn: chromeTranslate,
-      msg: MSG_BUILTINAI_TRANSLATE,
-      text,
-      from,
-      to,
-      textFormat,
-    }),
+    runBuiltinAITranslateSerially(() =>
+      fnPolyfill({
+        fn: chromeTranslate,
+        msg: MSG_BUILTINAI_TRANSLATE,
+        text,
+        from,
+        to,
+        textFormat,
+      })
+    ),
     normalizeHttpTimeout(httpTimeout)
   );
 
@@ -588,14 +598,16 @@ const apiBuiltinAITranslate = async ({
         const mappedFrom =
           OPT_LANGS_FROM_SPEC[OPT_TRANS_BUILTINAI].get(deLang) || deLang;
         const retry = await withTimeout(
-          fetchPool.push(fnPolyfill, {
-            fn: chromeTranslate,
-            msg: MSG_BUILTINAI_TRANSLATE,
-            text,
-            from: mappedFrom,
-            to,
-            textFormat,
-          }),
+          runBuiltinAITranslateSerially(() =>
+            fnPolyfill({
+              fn: chromeTranslate,
+              msg: MSG_BUILTINAI_TRANSLATE,
+              text,
+              from: mappedFrom,
+              to,
+              textFormat,
+            })
+          ),
           normalizeHttpTimeout(httpTimeout)
         );
         if (!retry) {
