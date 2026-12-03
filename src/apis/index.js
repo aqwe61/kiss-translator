@@ -62,6 +62,7 @@ import {
   handleSummarize,
 } from "./trans";
 import { getHttpCachePolyfill, putHttpCachePolyfill } from "../libs/cache";
+import { runBuiltinBatchTranslate } from "./builtinBatchTranslate";
 import { getBatchQueue } from "../libs/batchQueue";
 import { isBuiltinAIAvailable } from "../libs/browser";
 import { chromeDetect, chromeTranslate } from "../libs/builtinAI";
@@ -540,19 +541,14 @@ const resolveBuiltinAISourceLang = async (text) => {
 };
 
 /**
- * 浏览器内置 Gemini Nano AI 翻译 API。
- * 浏览器自带的翻译引擎本身是单实例串行执行，并发调用只会把多个推理任务压在一起，
- * 导致 CPU 峰值升高、整体反而变慢。这里用独立串行队列替代全局请求池。
+ * 浏览器内置翻译 API 调用封装。
+ *
+ * 魔改说明（性能）：此前用一条全局 Promise 链把所有内置翻译串行化，
+ * 目的是压低 CPU 峰值，但代价是不同语言方向/不同页面的译文互相排队，
+ * 整页翻译被拉得很慢。经查证 Chrome 官方文档明确：内置 Translator 本身
+ * 就是单实例顺序执行的，引擎单次调用仅 6~28ms，真正的开销在"逐段调用"。
+ * 因此撤销全局串行链，改由上层 BatchQueue 把零散段落合并成一次调用来加速。
  */
-let builtinAITranslateChain = Promise.resolve();
-const runBuiltinAITranslateSerially = (task) => {
-  const run = builtinAITranslateChain.then(task, task);
-  builtinAITranslateChain = run.then(
-    () => undefined,
-    () => undefined
-  );
-  return run;
-};
 
 const apiBuiltinAITranslate = async ({
   text,
@@ -567,18 +563,16 @@ const apiBuiltinAITranslate = async ({
 
   const { httpTimeout } = apiSetting;
 
-  // 执行带有超时机制的本地 AI 翻译
+  // 执行带有超时机制的本地 AI 翻译（不再全局串行化，避免不同段落互相排队）
   const result = await withTimeout(
-    runBuiltinAITranslateSerially(() =>
-      fnPolyfill({
-        fn: chromeTranslate,
-        msg: MSG_BUILTINAI_TRANSLATE,
-        text,
-        from,
-        to,
-        textFormat,
-      })
-    ),
+    fnPolyfill({
+      fn: chromeTranslate,
+      msg: MSG_BUILTINAI_TRANSLATE,
+      text,
+      from,
+      to,
+      textFormat,
+    }),
     normalizeHttpTimeout(httpTimeout)
   );
 
@@ -598,16 +592,14 @@ const apiBuiltinAITranslate = async ({
         const mappedFrom =
           OPT_LANGS_FROM_SPEC[OPT_TRANS_BUILTINAI].get(deLang) || deLang;
         const retry = await withTimeout(
-          runBuiltinAITranslateSerially(() =>
-            fnPolyfill({
-              fn: chromeTranslate,
-              msg: MSG_BUILTINAI_TRANSLATE,
-              text,
-              from: mappedFrom,
-              to,
-              textFormat,
-            })
-          ),
+          fnPolyfill({
+            fn: chromeTranslate,
+            msg: MSG_BUILTINAI_TRANSLATE,
+            text,
+            from: mappedFrom,
+            to,
+            textFormat,
+          }),
           normalizeHttpTimeout(httpTimeout)
         );
         if (!retry) {
@@ -625,6 +617,42 @@ const apiBuiltinAITranslate = async ({
   }
 
   return [trText, srLang];
+};
+
+/**
+ * 内置 AI 的批量翻译（魔改加速核心）。
+ *
+ * 内置 Translator 引擎本身是单实例顺序执行的，且单次调用仅约 6~28ms；
+ * 真正的耗时来自"一页几百段 = 几百次调用"以及原先每次调用之间 100ms 的
+ * 请求池节流。这里把同批次的多段文本用换行符合并成一次 translate() 调用，
+ * 翻译后按换行拆回各段，从而把调用次数从 O(段落数) 降到 O(批次数)。
+ *
+ * 段落分隔符复用引擎原生支持的 <br>（encode/decode 成对），避免引入模型
+ * 可能改写掉的自定义标记。若翻译结果的行数与输入段数不一致（模型合并/拆分
+ * 了段落），则整批回退为逐段翻译，保证不错位、不串段。
+ *
+ * @param {string[]} texts 待翻译的多段文本
+ * @param {Object} args 含 from/to/apiSetting/textFormat
+ * @returns {Promise<Array<[string,string]>>} 每段对应的 [译文, 最终源语言]
+ */
+export const apiBuiltinAITranslateItems = (texts, args) => {
+  const { from, to, apiSetting, textFormat } = args;
+  const { httpTimeout } = apiSetting;
+  // 单段翻译函数：带超时地经 background 调用内置 Translator。
+  const translateOne = (text) =>
+    withTimeout(
+      fnPolyfill({
+        fn: chromeTranslate,
+        msg: MSG_BUILTINAI_TRANSLATE,
+        text,
+        from,
+        to,
+        textFormat,
+      }),
+      normalizeHttpTimeout(httpTimeout)
+    );
+  // 合并/拆分/回退的纯逻辑复用独立模块，便于单测。
+  return runBuiltinBatchTranslate(texts, { translateOne });
 };
 
 /**
@@ -799,14 +827,41 @@ const executeApiTranslate = async ({
   // 2. 缓存未命中，分发执行翻译请求
   let translation = [];
   if (apiType === OPT_TRANS_BUILTINAI) {
-    // 2.1 浏览器本地 AI 翻译路径
-    translation = await apiBuiltinAITranslate({
-      text,
-      from,
-      to,
-      apiSetting,
-      textFormat,
-    });
+    // 2.1 浏览器本地 AI 翻译路径（魔改加速：批量聚合）
+    // 内置引擎单次调用仅约 6~28ms 且顺序执行，逐段调用 + 100ms 请求池间隔
+    // 才是整页翻译慢的主因。用专用 BatchQueue 把同批零散段落合并成一次调用，
+    // 把调用次数从 O(段落数) 降到 O(批次数)。key 含 apiSlug 以隔离不同配置。
+    const builtinQueueKey = `builtinai_${apiSlug}_${fromLang}_${toLang}_${textFormat}`;
+    const queue = getBatchQueue(
+      builtinQueueKey,
+      (items, batchArgs) => apiBuiltinAITranslateItems(items, batchArgs),
+      {
+        // 内置引擎无网络往返，合并窗口取 50ms；用户配置更大时按上限收敛。
+        batchInterval: Math.min(apiSetting.batchInterval ?? 50, 50),
+        batchSize: apiSetting.batchSize || 20,
+        batchLength: apiSetting.batchLength || 8000,
+        // 引擎本身顺序执行，并发只会堆积任务，固定为 1。
+        batchConcurrency: 1,
+      }
+    );
+    // 队列不可用（如测试桩/受限环境）时降级为单段直译，保证功能可用。
+    if (typeof queue?.addTask === "function") {
+      translation = await queue.addTask(text, {
+        from,
+        to,
+        apiSetting,
+        textFormat,
+        signal,
+      });
+    } else {
+      translation = await apiBuiltinAITranslate({
+        text,
+        from,
+        to,
+        apiSetting,
+        textFormat,
+      });
+    }
   } else if (useBatchFetch && supportsServiceFeature(apiSetting, "batch")) {
     // 2.2 支持批量翻译的传统接口 (如 Google/Microsoft/DeepL 等)
     // 使用 BatchQueue 进行零散文本大合并，节省网络交互次数，大幅提升网页整页翻译的载入速度
