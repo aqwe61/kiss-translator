@@ -321,7 +321,10 @@ export function resolveM3Colors(mode = "light", brand = "blue", iconColor) {
   return {
     ...M3_COLORS[mode],
     ...(M3_BRAND_COLORS[brand]?.[mode] || {}),
-    ...calculateAdaptivePrimaryFamily(hue, mode),
+    // 魔改：不再用图标色的低饱和 hue 覆盖主色。基础色板 M3_COLORS 的
+    // primary 本来就是鲜蓝（light #0B57D0 / dark #A8C7FA），保留它即可恢复
+    // 旧版的蓝色界面，避免莫兰迪图标色把整个界面染成灰蓝色。
+    // 强调色与图标色仍随图标 hue 自适应，仅主色族固定为基础蓝。
     ...calculateAdaptiveAccentFamilies(hue, mode),
     icon: calculateAdaptiveIconColor(hue, mode),
   };

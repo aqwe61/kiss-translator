@@ -58,7 +58,7 @@ import { parseMathInText } from "./mathParse";
 import { apiMicrosoftDict, apiTranslate, apiYoudaoDict } from "../apis";
 import { logger } from "./log";
 import { genTextClass } from "./style";
-import { createRetrySVG } from "./svg";
+import { createLoadingSVG, createRetrySVG } from "./svg";
 import { shortcutRegister } from "./shortcut";
 import { tryDetectLang } from "./detect";
 import { isSameTranslationLanguage } from "./language";
@@ -670,10 +670,13 @@ export class Translator {
       return Translator.KISS_IGNORE_SELECTOR;
     }
 
-    const selectors = [Translator.KISS_IGNORE_SELECTOR];
-    if (rule.autoScan !== "false") {
-      selectors.push(Translator.BUILTIN_IGNORE_SELECTOR);
-    }
+    // 表单控件（input/textarea/select/contenteditable 等）必须在所有扫描模式下都忽略：
+    // autoScan=false 时若把它们当翻译目标，翻译重建 DOM 会清空用户已输入的值
+    // （登录页输入账号密码后提交提示为空就是这个原因）。因此无条件加入内置忽略。
+    const selectors = [
+      Translator.KISS_IGNORE_SELECTOR,
+      Translator.BUILTIN_IGNORE_SELECTOR,
+    ];
 
     const userSelector = rule.ignoreSelector?.trim();
     if (userSelector) {
@@ -3937,8 +3940,7 @@ export class Translator {
       if (textExtStyle?.trim()) {
         inner.style.cssText = textExtStyle; // 附加内联样式
       }
-      // 不再显示“三个点”等待动画：译文容器先留空，翻译完成后再填充。
-      // 这样能减少每个待翻译节点上的动画开销与视觉噪音。
+      inner.appendChild(createLoadingSVG());
 
       // 将 <br> 作为 wrapper 的子节点，以便 toggleTranslationOnly 统一管理
       if (options.blockDisplay) {
@@ -4518,8 +4520,7 @@ overflow-wrap: anywhere !important;`;
 
     const currentRunId = ++this.#hoverBubbleRunId;
     this.#hoverBubbleTarget = node;
-    // 划词悬停翻译不再显示“三个点”等待动画，等翻译结果返回后再展示气泡。
-    this.#showHoverBubble("", "loading");
+    this.#showHoverBubble(createLoadingSVG(), "loading");
 
     try {
       let deLang = "";

@@ -25,7 +25,7 @@ import {
 } from "../components/icons/lucide";
 import {
   calculateAdaptiveAccentFamilies,
-  calculateAdaptivePrimaryFamily,
+  M3_COLORS,
   M3_FONT_FAMILY,
   resolveIconColor,
   resolveM3Colors,
@@ -67,7 +67,10 @@ test("scopes the resolved Material 3 palette to its root", () => {
 
   const themeRoot = container.querySelector(".kt-m3-root");
   expect(themeRoot.dataset.theme).toBe("dark");
-  expect(themeRoot.style.getPropertyValue("--kt-pri")).toBe("#a5bfc5");
+  // 魔改：主色固定基础蓝（深色 #A8C7FA），不再随图标 hue 灰化。
+  expect(themeRoot.style.getPropertyValue("--kt-pri")).toBe(
+    M3_COLORS.dark.primary
+  );
   expect(themeRoot.querySelector("style").textContent).toContain(
     "@keyframes kt-m3-pop"
   );
@@ -169,9 +172,8 @@ test("scopes the resolved Material 3 palette to its root", () => {
       ".kt-popup-tabs &&.Mui-selected:focus-visible"
     ]
   ).toMatchObject({
-    boxShadow: `inset 0 0 0 3px ${
-      calculateAdaptivePrimaryFamily(191.4, "dark").primary
-    }`,
+    // 魔改：选中焦点环取固定基础蓝，不再随图标 hue。
+    boxShadow: `inset 0 0 0 3px ${M3_COLORS.dark.primary}`,
   });
   const menuItemRoot = capturedTheme.components.MuiMenuItem.styleOverrides.root;
   expect(menuItemRoot).toMatchObject({
@@ -471,10 +473,11 @@ test("scopes the resolved Material 3 palette to its root", () => {
       outlineOffset: -3,
     },
   });
+  // 魔改：loadingIndicator 取主色，固定基础蓝。
   expect(
     capturedTheme.components.MuiLoadingButton.styleOverrides.loadingIndicator
       .color
-  ).toBe("#a5bfc5");
+  ).toBe(M3_COLORS.dark.primary);
   // Portal 场景（MuiMenu/MuiDialog 挂 body，脱离 .kt-m3-root 的 CSS 变量
   // 作用域）下列表项图标色必须是主题实值：var(--kt-icon) 在 Portal 内
   // 不可达会回落继承色，故 styleOverrides 必须内联解析后的 icon 色。
@@ -500,10 +503,11 @@ test("scopes the resolved Material 3 palette to its root", () => {
     getComputedStyle(container.querySelector('[aria-label="default icon"]'))
       .color
   ).toBe("rgb(165, 191, 197)");
+  // 魔改：primary icon 跟随固定基础蓝（#A8C7FA → rgb(168, 199, 250)）。
   expect(
     getComputedStyle(container.querySelector('[aria-label="primary icon"]'))
       .color
-  ).toBe("rgb(165, 191, 197)");
+  ).toBe("rgb(168, 199, 250)");
 
   act(() => root.unmount());
   container.remove();
@@ -615,10 +619,9 @@ test("partial component options preserve M3 button defaults and focus treatment"
   }
 });
 
-test("theme primary family follows the icon color snapshot", () => {
-  // 图标颜色底座接线锁：M3Theme 订阅 iconColor 快照并传入
-  // resolveM3Colors；缺省快照回落默认 hue 与未接线行为逐值一致，写入
-  // 快照后主色家族随色相切换。
+test("theme keeps base-blue primary while icon color snapshot drives accents", () => {
+  // 魔改契约：M3Theme 订阅 iconColor 快照，图标色/强调色随色相切换，
+  // 但主色 --kt-pri 固定基础蓝，不再被图标 hue 灰化。
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -632,14 +635,17 @@ test("theme primary family follows the icon color snapshot", () => {
     });
     const themeRoot = container.querySelector(".kt-m3-root");
     expect(themeRoot.style.getPropertyValue("--kt-pri")).toBe(
-      resolveM3Colors("dark", "blue").primary
+      M3_COLORS.dark.primary
     );
+    const initialIcon = themeRoot.style.getPropertyValue("--kt-icon");
     act(() => setIconColorSnapshot("#ba9090"));
+    // 主色不随快照变化。
     expect(themeRoot.style.getPropertyValue("--kt-pri")).toBe(
-      resolveM3Colors("dark", "blue", "#ba9090").primary
+      M3_COLORS.dark.primary
     );
-    expect(themeRoot.style.getPropertyValue("--kt-pri")).not.toBe(
-      resolveM3Colors("dark", "blue").primary
+    // 图标色随快照色相切换，证明订阅接线仍然生效。
+    expect(themeRoot.style.getPropertyValue("--kt-icon")).not.toBe(
+      initialIcon
     );
   } finally {
     act(() => setIconColorSnapshot("#90b2ba"));
@@ -849,14 +855,14 @@ describe("lucide builtin icon contracts", () => {
     expect(resolveIconColor("nope", "dark")).toBe("#a5bfc5");
   });
 
-  test("palette primary and contrastText follow the adaptive primary family", () => {
+  test("palette primary and contrastText stay on the fixed base blue", () => {
     setIconColorSnapshot("#ba9090");
     const { unmount } = renderThemed(<Button>Action</Button>);
-    // palette.primary.main/contrastText 出自 resolveM3Colors 返回值（M3Theme.js :83），
-    // 家族覆盖后随色相跟随（hue 0 的深色家族）。
-    const family = calculateAdaptivePrimaryFamily(0, "dark");
-    expect(capturedTheme.palette.primary.main).toBe(family.primary);
-    expect(capturedTheme.palette.primary.contrastText).toBe(family.onPrimary);
+    // 魔改：主色固定基础蓝，不再随图标 hue 变灰；contrastText 仍取家族 onPrimary。
+    expect(capturedTheme.palette.primary.main).toBe(M3_COLORS.dark.primary);
+    expect(capturedTheme.palette.primary.contrastText).toBe(
+      M3_COLORS.dark.onPrimary
+    );
     unmount();
   });
 

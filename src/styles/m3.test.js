@@ -9,6 +9,7 @@ import {
   hslToHex,
   ICON_COLOR_PRESETS,
   M3_BRAND_COLORS,
+  M3_COLORS,
   M3_GLOBAL_CSS,
   resolveIconColor,
   resolveIconColorHex,
@@ -52,11 +53,10 @@ describe("M3 brand colors", () => {
         "--kt-on": "#E3E3E3",
       })
     );
-    expect(colors.primary).toBe(
-      calculateAdaptivePrimaryFamily(191.4, "dark").primary
-    );
+    // 魔改：主色不再随默认图标 hue 灰化；cyan brand 自带 primary，直出 brand 值。
+    expect(colors.primary).toBe(M3_BRAND_COLORS.cyan.dark.primary);
     expect(colors.primaryContainer).toBe(
-      calculateAdaptivePrimaryFamily(191.4, "dark").primaryContainer
+      M3_BRAND_COLORS.cyan.dark.primaryContainer
     );
     expect(resolveM3ThemeMode("auto", true)).toBe("dark");
   });
@@ -619,16 +619,17 @@ describe("adaptive primary family theming", () => {
     });
   });
 
-  test("resolveM3Colors overrides the primary family after the brand spread and keeps semantic colors", () => {
-    // 色相优先：cyan brand 的 primary 四键被用户色相家族遮蔽。
-    const darkColors = resolveM3Colors("dark", "cyan", "#ba9090");
-    const darkFamily = calculateAdaptivePrimaryFamily(0, "dark");
-    expect(darkColors.primary).toBe(darkFamily.primary);
-    expect(darkColors.onPrimary).toBe(darkFamily.onPrimary);
-    expect(darkColors.primaryContainer).toBe(darkFamily.primaryContainer);
-    expect(darkColors.onPrimaryContainer).toBe(darkFamily.onPrimaryContainer);
-    // accent 家族紧随 primary 展开：brand 的 secondaryContainer 同被派生遮蔽；
-    // 语义色恒等 M3_COLORS 原值。
+  test("resolveM3Colors keeps the base blue primary and adapts only accents", () => {
+    // 魔改：主色族固定为基础蓝（不再随图标 hue 变灰），仅强调色与图标色自适应。
+    // 用 blue brand（无自带 primary），验证主色回落到基础蓝而非图标灰蓝。
+    const darkColors = resolveM3Colors("dark", "blue", "#ba9090");
+    expect(darkColors.primary).toBe(M3_COLORS.dark.primary);
+    expect(darkColors.onPrimary).toBe(M3_COLORS.dark.onPrimary);
+    expect(darkColors.primaryContainer).toBe(M3_COLORS.dark.primaryContainer);
+    expect(darkColors.onPrimaryContainer).toBe(
+      M3_COLORS.dark.onPrimaryContainer
+    );
+    // accent 家族仍随图标 hue 自适应。
     expect(darkColors.secondaryContainer).toBe(
       calculateAdaptiveAccentFamilies(0, "dark").secondaryContainer
     );
@@ -637,10 +638,8 @@ describe("adaptive primary family theming", () => {
     );
     expect(darkColors.error).toBe("#F2B8B5");
     expect(darkColors.success).toBe("#6DD58C");
-    const lightColors = resolveM3Colors("light", "violet", "#90b2ba");
-    expect(lightColors.primary).toBe(
-      calculateAdaptivePrimaryFamily(191.4, "light").primary
-    );
+    const lightColors = resolveM3Colors("light", "blue", "#90b2ba");
+    expect(lightColors.primary).toBe(M3_COLORS.light.primary);
     expect(lightColors.error).toBe("#B3261E");
     expect(lightColors.success).toBe("#146C2E");
   });
